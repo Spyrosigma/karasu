@@ -4,7 +4,11 @@ A local virtual camera for Apple Silicon Macs. Hold the hand sign and a red flar
 
 Video is processed on your computer. The microphone and the call stay active. The empty-room photo lasts for this session only.
 
-[Watch the eight-second demo](demo/karasu.mp4)
+## Look at this !
+
+https://github.com/user-attachments/assets/fe4c6b13-1535-46aa-b522-2facaf45978d
+
+
 
 [Setup](#setup) · [Use it](#use-it) · [Architecture](#architecture) · [Testing and profiling](#testing-and-profiling)
 
