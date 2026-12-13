@@ -1,0 +1,32 @@
+[project]
+name = "karasu"
+version = "0.1.0"
+description = "Local crow-disappearance virtual camera"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "numpy>=1.26,<3",
+  "opencv-contrib-python>=4.10,<5",
+  "pillow>=10.1,<14",
+  "mediapipe==0.10.32",
+  "pyvirtualcam>=0.14,<1; sys_platform == 'darwin'",
+]
+
+[project.scripts]
+karasu = "karasu.app:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/karasu"]

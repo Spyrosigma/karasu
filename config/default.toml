@@ -1,0 +1,37 @@
+[camera]
+index = 0
+width = 1280
+height = 720
+fps = 30
+
+[vision]
+hand_fps = 20
+segmentation_fps = 15
+max_result_age_ms = 200
+
+[gesture]
+enabled = true
+hold_ms = 400
+release_ms = 300
+tip_distance = 0.4
+palm_distance = 1.6
+index_angle = 155
+curl_angle = 145
+
+[background]
+calibration_frames = 25
+countdown = 3
+max_person_fraction = 0.018
+motion_threshold = 13
+
+[effect]
+duration_seconds = 2.4
+return_seconds = 0.86
+crow_count = 35
+feather_count = 120
+smoke_count = 15
+ember_count = 360
+
+[output]
+backend = "obs"
+mirror_preview = true

@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+models/*.task
+models/*.tflite
+plate.*
+.DS_Store
