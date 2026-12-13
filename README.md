@@ -1,6 +1,6 @@
 # KARASU
 
-A local virtual camera for Apple Silicon Macs. Hold the hand sign and a red flare appears between your fingers. Your silhouette breaks into smoke and embers as crows fly past the lens. People on the call see the empty room you captured until you bring yourself back.
+A local virtual camera for Apple Silicon Macs with two gesture effects. Hold up a V sign to open a third eye and fire a beam. Bring both index fingers together to disappear in a flock of crows and leave an empty room behind.
 
 Video is processed on your computer. The microphone and the call stay active. The empty-room photo lasts for this session only.
 
@@ -8,7 +8,7 @@ Video is processed on your computer. The microphone and the call stay active. Th
 
 https://github.com/user-attachments/assets/fe4c6b13-1535-46aa-b522-2facaf45978d
 
-
+[Watch Third Eye](demo/third-eye.mp4) · [Watch the crow disappearance](demo/karasu.mp4)
 
 [Setup](#setup) · [Use it](#use-it) · [Architecture](#architecture) · [Testing and profiling](#testing-and-profiling)
 
@@ -23,7 +23,9 @@ uv sync --locked --python 3.11
 uv run python scripts/download_models.py
 ```
 
-Then turn on the virtual camera once:
+If you already use KARASU, rerun `uv run python scripts/download_models.py` to add the face model, then restart the app. Existing models with matching checksums are reused.
+
+Turn on the virtual camera once during initial setup.
 
 1. Open OBS Studio and click **Start Virtual Camera**.
 2. On macOS 15 and later, open **System Settings → Privacy & Security → Extensions**, click **OBS**, and turn **Media Extension** on. On older macOS, allow it under **General → Login Items & Extensions → Camera Extensions**.
@@ -42,12 +44,22 @@ uv run karasu --camera 0 --output obs
 
 ## Use it
 
+### Third Eye
+
+Face the camera and show **one hand** beside your face. Spread your index and middle fingers into a **V** ✌️ and fold the ring and little fingers down. Keep your other hand out of frame. Hold for 0.4 seconds or press **L** in KARASU. You can lower your hand as soon as the eye opens.
+
+Tilt your head to steer the beam. When it hits the lens, the entire camera picture cracks and flies apart. The shards clear to live video automatically at 3.6 seconds. **R** or **Esc** ends the effect early. Drop the sign for at least 0.3 seconds before repeating it. Press **D** to see whether the preview recognizes the V sign. **G** toggles both gestures.
+
+Third Eye works on live video without an empty-room capture. It stays off during calibration, while you are hidden, and through both crow transitions.
+
+### Disappear and return
+
 1. Press **B**. Step out of frame during the countdown and keep the camera still.
 2. Wait until it says the empty room is ready, then step back in.
 3. Press **Space**, or hold the pose below for about half a second.
 4. Lower your hands for at least 0.3 seconds. Once the empty room appears, hold the same sign again for about half a second to return. You can also press **R** in KARASU. **Esc** skips either animation and restores the live camera immediately.
 
-### The pose
+#### The two-hand sign
 
 Both hands in front of your chest, palms toward the camera, with a small gap between them so the camera sees two hands.
 
@@ -61,7 +73,7 @@ If you move the camera, press **B** and capture the room again. Turn off automat
 
 ### Tune the animation
 
-In [config/default.toml](config/default.toml), the `[effect]` section controls the disappearance (`duration_seconds`, default 2.4) and the return (`return_seconds`, default 0.86). Restart KARASU after changing these values.
+In [config/default.toml](config/default.toml), the `[effect]` section controls Third Eye (`laser_seconds`, default 3.6), the disappearance (`duration_seconds`, default 2.4) and the return (`return_seconds`, default 0.86). Restart KARASU after changing these values.
 
 - Adjust `crow_count`, `feather_count` and `ember_count` to change the number of birds, falling feathers and sparks. Set any of them to zero to remove that layer.
 - `smoke_count` controls the density of the swirling smoke. Zero turns it off.
@@ -85,6 +97,8 @@ flowchart LR
     Gesture -->|Hold and release| App
     Plate -->|Empty room| App
     Keys[Local controls] --> App
+    App -->|Third Eye only| Face[Face Landmarker]
+    Face -->|Forehead, scale and roll| Render
     App --> Render[Effect state and compositor]
     Render -->|BGR frames| OBS[OBS Virtual Camera]
     OBS --> Meet[Google Meet]
@@ -93,12 +107,13 @@ flowchart LR
 
 ### Frame delivery and latency
 
-The [application loop](src/karasu/app.py) coordinates three stages. Rates below are targets from [the default configuration](config/default.toml).
+The [application loop](src/karasu/app.py) coordinates the following stages. Rates below are targets from [the default configuration](config/default.toml).
 
 | Stage | Target | What it does |
 | --- | --- | --- |
 | [Capture](src/karasu/capture/webcam.py) | 1280 × 720 at 30 fps | OpenCV reads the camera through AVFoundation on macOS or decodes a local file. It preserves aspect ratio, pads as needed, and attaches a frame ID, monotonic timestamp, and original dimensions. |
 | [Vision](src/karasu/vision/segmentation.py) | Hands at 20 Hz, segmentation at 15 Hz | One worker schedules the two MediaPipe models independently. It converts BGR to RGB once when both models use the same frame. Each result retains its source frame. |
+| [Face tracking](src/karasu/vision/face.py) | Once per new frame until impact | The main thread checks for a face at activation and tracks it on the exact frame being rendered. Repeated frame IDs reuse the last result. |
 | [Output](src/karasu/output/virtual_camera.py) | 30 fps | The main loop selects or composites a BGR frame and passes it to the OBS backend through `pyvirtualcam`. The [preview](src/karasu/output/preview.py) draws mirroring, controls, and diagnostics separately. |
 
 Each [`Latest` slot](src/karasu/capture/latest_frame.py) holds one value. A new frame replaces the previous one, so slow inference can skip frames without building up a queue. The main loop ignores vision results older than 200 ms. When the effect starts, it pairs the mask with the exact frame that produced it, keeping the dissolve aligned with moving hands.
@@ -111,14 +126,18 @@ The per-pixel median of those frames becomes the **clean plate**, a still image 
 
 ### Gesture detection and state transitions
 
-The [gesture detector](src/karasu/vision/gesture.py) checks 21 landmarks per hand. Both index fingers must be extended beyond 155°, with at least two of the three remaining non-thumb fingers curled on each hand. It measures distances relative to the average wrist-to-middle-knuckle length. The index tips must be less than 0.4 of that length apart and the palm centers less than 1.6 apart.
+The [gesture detector](src/karasu/vision/gesture.py) checks 21 landmarks per hand. Distances use the wrist-to-middle-knuckle length as one unit, averaged across both hands for the crow sign.
 
-The [state machine](src/karasu/effects/state_machine.py) determines what the same sign does next.
+- **One hand** activates Third Eye when the index and middle fingers extend beyond 155°, their tips are more than 0.4 units apart, and the ring and little fingers are curled.
+- **Two hands** activate the crows when both index fingers extend beyond 155° and at least two other non-thumb fingers curl on each hand. The index tips must be less than 0.4 units apart and the palm centers less than 1.6 apart.
+
+Each gesture has its own hold and release timer. The [state machine](src/karasu/effects/state_machine.py) allows only one effect at a time.
 
 | State | Outgoing video | Transition |
 | --- | --- | --- |
-| `LIVE` | Current camera frame | A valid sign starts arming. **Space** can trigger directly. |
-| `ARMING` | Current camera frame | Hold for 400 ms to disappear. Breaking the sign cancels the hold. |
+| `LIVE` | Current camera frame | A valid sign starts arming. **Space** and **L** trigger their respective effects directly. |
+| `ARMING` | Current camera frame | Hold for 400 ms to trigger the selected effect. Breaking the sign cancels the hold. |
+| `LASER` | Third eye, aura, beam and shattering picture | Resume live video after 3.6 seconds, on loss of face tracking before impact, or with **R** or **Esc**. |
 | `DISSOLVING` | Animated silhouette and flock | After 2.4 seconds, switch to the clean plate. **R** can start a return early. |
 | `HIDDEN` | Clean plate | Repeat the sign or press **R** to return. |
 | `RETURNING` | A flock sweeps across the current camera feed | After 0.86 seconds, resume live video. |
@@ -127,7 +146,15 @@ Disappearing requires a calibrated plate and a fresh, matching mask covering 1.2
 
 **Why the sign works while Meet has focus** — The physical camera and hand detector keep running locally even when Meet receives only the empty room. A trigger locks the gesture until the sign has been absent for 300 ms. Releasing during the animation counts, but the next hold can only start once the transition finishes. Returning by gesture needs fresh hand landmarks and does not require another person mask.
 
-### Rendering the effect
+### Rendering Third Eye
+
+The [face tracker](src/karasu/vision/face.py) interpolates between the forehead and brow landmarks. The distance and angle between the outer eye corners determine scale and roll. It reuses the last position for up to 100 ms of missed detections. If the face model is missing, the crow effect still works.
+
+The [renderer](src/karasu/effects/third_eye.py) opens the eyelids around a rotating iris as the view zooms toward the forehead. A displaced, quarter-resolution person mask creates the rising aura. If the mask is stale, the animation continues without the aura. Sparks converge on the eye, then reverse as the beam fires. The beam starts on the side with more room and sweeps with head roll. Widening coils, expanding rings and two scales of glow give the beam depth.
+
+At 2.38 seconds by default, the beam strikes the screen. The [shatter renderer](src/karasu/effects/shatter.py) freezes that frame in memory and stops face tracking. It divides the picture into shards with shared jagged edges radiating from the point of impact. Each shard carries its part of the frozen frame and spins under gravity. The last fragments fade into the latest camera frame. Changing `laser_seconds` scales the whole sequence, including the impact.
+
+### Rendering the crows
 
 1. **Start the fracture.** [`Dissolve`](src/karasu/effects/dissolve.py) builds a map of when each pixel should disappear. Distance from the hand sign sets the overall direction, and several scales of noise break up the edge. The fallback origin is near chest height.
 2. **Reveal the room.** The [compositor](src/karasu/effects/compositor.py) briefly darkens and defocuses the background as it switches to the plate. A glowing edge follows the timing map. The same map schedules the release of birds, feathers, and embers.
@@ -146,7 +173,9 @@ uv run python -m scripts.benchmark --cycles 5
 uv run python -m scripts.benchmark --cycles 5 --vision
 ```
 
-The [integration test](tests/test_runtime.py) uses a synthetic video file and skips when the model files are missing. The benchmark reports initialization, disappearance, and return timings separately. Add `--vision` to measure both models. At 30 fps, the main loop has about 33.3 ms per frame, including output and preview work.
+The [integration tests](tests/test_runtime.py) use synthetic artwork and skip when their model files are missing. The benchmark reports render times for both effects and the crow return. Add `--vision` to measure hand detection, person segmentation and face tracking separately. At 30 fps, the main loop has about 33.3 ms per frame, including output and preview work.
+
+Run `uv run python -m scripts.demo --laser` to regenerate the Third Eye demo with FFmpeg, or omit `--laser` for the crow demo. Both use the illustrated presenter and run without a camera.
 
 To exercise the camera and vision workers without opening the OBS device, run a timed preview.
 

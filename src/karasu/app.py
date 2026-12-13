@@ -15,6 +15,7 @@ from karasu.metrics import Metrics
 from karasu.output.preview import Preview, slate
 from karasu.output.virtual_camera import NullSink, VirtualCamera
 from karasu.vision.background import CleanPlate
+from karasu.vision.face import FaceTracker
 from karasu.vision.gesture import Debouncer, Pose, assess
 from karasu.vision.segmentation import process
 
@@ -65,15 +66,22 @@ class Application:
         self.plate = CleanPlate(settings.background)
         self.effect = EffectState(settings.effect)
         self.gesture = Debouncer(settings.gesture, self.max_age)
+        self.laser_gesture = Debouncer(settings.gesture, self.max_age)
+        self.face_tracker = None
+        self.face_error = ""
         self.gesture_on, self.debug = settings.gesture.enabled, False
         self.pose = Pose()
         self.sink, self.output_fault = NullSink(), ""
-        self.notice = "Press B to capture the empty room"
+        self.notice = self.ready_message()
         self.last_hand = self.last_segment = -1
         self.unavailable = slate(self.camera.width, self.camera.height)
         self.opening = slate(self.camera.width, self.camera.height, initializing=True)
         self.source = args.input.name if args.input else f"Physical camera {self.camera.index}"
         self.pipeline = None
+
+    def ready_message(self):
+        trigger = "Hold a V sign or press L" if self.gesture_on else "Press L"
+        return f"{trigger} for Third Eye. Press B to set up crows."
 
     def connect(self):
         if self.pipeline is not None and not self.pipeline.close():
@@ -82,6 +90,17 @@ class Application:
         self.effect.bypass()
         self.plate.invalidate()
         self.gesture = Debouncer(self.settings.gesture, self.max_age)
+        self.laser_gesture = Debouncer(self.settings.gesture, self.max_age)
+        if self.face_tracker is not None:
+            self.face_tracker.close()
+            self.face_tracker = None
+        try:
+            self.face_tracker = FaceTracker(self.args.models)
+            self.face_error = ""
+        except (OSError, RuntimeError, ImportError, ValueError, cv2.error) as exc:
+            # An older two-model installation can still run the crow effect.
+            self.face_error = f"Third Eye unavailable. {exc}"
+            print(self.face_error, file=sys.stderr)
         self.pose = Pose()
         self.last_hand = self.last_segment = -1
         self.sink.close()
@@ -95,7 +114,7 @@ class Application:
         if self.args.clean_window:
             self.sink.name = "OBS window fallback"
         self.pipeline = Pipeline(self.settings, self.args.input, self.args.models)
-        self.notice = "Press B to capture the empty room"
+        self.notice = self.face_error or self.ready_message()
 
     def trigger(self, now, frame, sample):
         self.notice = self.effect.trigger(
@@ -103,6 +122,31 @@ class Application:
         )
         if not self.notice:
             self.gesture.latch()
+
+    def forehead(self, frame):
+        if frame is None or self.face_tracker is None:
+            return None
+        try:
+            return self.face_tracker.track(frame)
+        except (RuntimeError, ValueError, cv2.error) as exc:
+            self.face_error = "Face tracking stopped. Press C to reconnect."
+            print(f"{self.face_error} {exc}", file=sys.stderr)
+            self.face_tracker.close()
+            self.face_tracker = None
+            return None
+
+    def laser(self, now, frame):
+        if self.effect.state not in (State.LIVE, State.ARMING) or self.plate.active:
+            return
+        face = self.forehead(frame)
+        self.laser_gesture.latch()
+        if face is None:
+            self.effect.arm(False)
+            self.notice = self.face_error or "Face the camera and try Third Eye again."
+            return
+        self.effect.start_laser(now, face, frame.width)
+        self.gesture.reset_hold()
+        self.notice = "Live video"
 
     def handle(self, action, now, frame, sample):
         if action == "reopen":
@@ -116,8 +160,11 @@ class Application:
                 self.plate.begin(now)
                 self.effect.arm(False)
                 self.gesture.reset_hold()
+                self.laser_gesture.reset_hold()
             else:
                 self.notice = "Return to live video before recalibrating"
+        elif action == "laser":
+            self.laser(now, frame)
         elif action == "trigger":
             self.trigger(now, frame, sample)
         elif action in ("restore", "bypass"):
@@ -126,6 +173,10 @@ class Application:
             else:
                 self.effect.bypass()
                 self.plate.cancel()
+            if self.pose.victory:
+                self.laser_gesture.latch()
+            else:
+                self.laser_gesture.reset_hold()
             if self.pose.valid:
                 self.gesture.latch()
             else:
@@ -134,6 +185,7 @@ class Application:
         elif action == "gesture":
             self.gesture_on = not self.gesture_on
             self.gesture.latch()
+            self.laser_gesture.latch()
             self.effect.arm(False)
             self.notice = "Gesture recognition enabled" if self.gesture_on else "Gesture disabled"
         elif action == "debug":
@@ -177,6 +229,7 @@ class Application:
             if message:
                 self.notice = message
         if hands is None or frame is None or vision_fault or now - hands.frame.time > self.max_age:
+            self.laser_gesture.reset_hold()
             hands = None
             self.pose = Pose()
         elif hands.frame.id > self.last_hand:
@@ -192,17 +245,31 @@ class Application:
                     self.handle("restore", now, frame, sample)
                 elif sample is not None:
                     self.trigger(now, frame, sample)
-        hold = self.gesture.progress(now)
+            can_fire = self.effect.state in (State.LIVE, State.ARMING) and not self.plate.active
+            permit = self.gesture_on and (can_fire or not self.pose.victory)
+            if self.laser_gesture.observe(self.pose.victory, hands.frame.time, permit):
+                self.laser(now, frame)
+        laser_hold = self.laser_gesture.progress(now)
+        hold = max(self.gesture.progress(now), laser_hold)
         self.effect.arm(hold > 0 and hands is not None)
-        image = (
-            (self.unavailable if camera_fault else self.opening)
-            if frame is None
-            else self.effect.render(now, frame.bgr)
-        )
+        if frame is None:
+            image = self.unavailable if camera_fault else self.opening
+        elif self.effect.needs_face:
+            face = self.forehead(frame)
+            if face is None:
+                self.notice = self.face_error or "Third Eye stopped. Face the camera and try again."
+            image = self.effect.render(now, frame.bgr, face, sample.mask if sample else None)
+        else:
+            image = self.effect.render(now, frame.bgr)
         status = camera_fault or vision_fault or self.plate.tick(now)
         if not status:
             status = {
-                State.ARMING: "Hold the sign to disappear",
+                State.ARMING: "Hold the V sign for Third Eye"
+                if laser_hold
+                else "Hold the sign to disappear",
+                State.LASER: "Third Eye active. Tilt your head to steer. Esc to cancel."
+                if self.effect.needs_face
+                else "Screen shattering. Esc to return to live video.",
                 State.HIDDEN: (
                     "Empty room on air. Repeat the sign or press R here to return."
                     if self.gesture_on
@@ -297,9 +364,15 @@ class Application:
                 metrics.report()
             if preview is not None:
                 preview.close()
-            self.sink.close()
-            if self.pipeline is not None and not self.pipeline.close():
+            if not self.close():
                 print("A device worker did not finish closing.", file=sys.stderr)
+
+    def close(self):
+        self.sink.close()
+        if self.face_tracker is not None:
+            self.face_tracker.close()
+            self.face_tracker = None
+        return self.pipeline is None or self.pipeline.close()
 
 
 def main(argv=None):

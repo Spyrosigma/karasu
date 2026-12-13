@@ -47,10 +47,11 @@ class Pose:
     index: tuple[float, float] = (0, 0)
     curled: tuple[int, int] = (0, 0)
     origin: tuple[float, float] | None = None
+    victory: bool = False
 
 
 def assess(hands: Hands, config: Gesture) -> Pose:
-    if len(hands.landmarks) != 2:
+    if len(hands.landmarks) not in (1, 2):
         return Pose()
     dimensions = np.array([hands.frame.width, hands.frame.height, hands.frame.width])
     points = [hand * dimensions for hand in hands.landmarks]
@@ -59,6 +60,20 @@ def assess(hands: Hands, config: Gesture) -> Pose:
     sizes = [np.linalg.norm(hand[9] - hand[0]) for hand in points]
     if min(sizes) < 2:
         return Pose()
+    if len(points) == 1:
+        hand = points[0]
+        straight = [
+            angle(hand[mcp], hand[pip], hand[tip]) > config.index_angle
+            and np.linalg.norm(hand[tip] - hand[0]) > 1.35 * sizes[0]
+            for mcp, pip, tip in FINGERS[:2]
+        ]
+        folded = [
+            angle(hand[mcp], hand[pip], hand[tip]) < config.curl_angle
+            or np.linalg.norm(hand[tip] - hand[0]) < 1.18 * sizes[0]
+            for mcp, pip, tip in FINGERS[2:]
+        ]
+        spread = np.linalg.norm(hand[8, :2] - hand[12, :2]) / sizes[0]
+        return Pose(victory=bool(all(straight) and all(folded) and spread > 0.40))
     scale = float(np.mean(sizes))
     a, b = points
     # Cross-hand distances are measured in image space. Each hand's z has its own origin.

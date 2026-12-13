@@ -4,7 +4,9 @@ import numpy as np
 
 from karasu.config import Effect
 from karasu.effects.compositor import Compositor, ReturnSweep
-from karasu.types import Frame, Pixels, Segmentation
+from karasu.effects.third_eye import ThirdEye
+from karasu.types import Frame, Mask, Pixels, Segmentation
+from karasu.vision.face import Forehead
 
 
 class State(StrEnum):
@@ -13,6 +15,7 @@ class State(StrEnum):
     DISSOLVING = "DISSOLVING"
     HIDDEN = "HIDDEN"
     RETURNING = "RETURNING"
+    LASER = "THIRD EYE"
 
 
 class EffectState:
@@ -28,6 +31,11 @@ class EffectState:
     def arm(self, active: bool) -> None:
         if self.state in (State.LIVE, State.ARMING):
             self.state = State.ARMING if active else State.LIVE
+
+    @property
+    def needs_face(self) -> bool:
+        # After impact every shard carries its own piece of the frozen frame.
+        return self.state is State.LASER and self.effect.shatter is None
 
     def trigger(
         self,
@@ -63,11 +71,23 @@ class EffectState:
         self.state = State.DISSOLVING
         return ""
 
+    def start_laser(self, now: float, face: Forehead, width: int) -> bool:
+        # Never draw a live face over the empty room or interrupt a crow transition.
+        if self.state not in (State.LIVE, State.ARMING):
+            return False
+        self.effect = ThirdEye(int(self.seeds.integers(2**32)), face, width)
+        self.started = now
+        self.state = State.LASER
+        return True
+
     def bypass(self) -> None:
         self.state = State.LIVE
         self.effect = self.plate = self.sweep = None
 
     def restore(self, now: float) -> None:
+        if self.state is State.LASER:
+            self.bypass()
+            return
         if self.state is State.DISSOLVING:
             start = self.effect.render(now - self.started)
         elif self.state is State.HIDDEN:
@@ -83,13 +103,27 @@ class EffectState:
     def progress(self, now: float) -> float:
         if self.state is State.DISSOLVING:
             duration = self.config.duration_seconds
+        elif self.state is State.LASER:
+            duration = self.config.laser_seconds
         elif self.state is State.RETURNING:
             duration = self.sweep.duration
         else:
             return 0.0
         return min(1.0, max(0.0, (now - self.started) / duration))
 
-    def render(self, now: float, live: Pixels) -> Pixels:
+    def render(
+        self,
+        now: float,
+        live: Pixels,
+        face: Forehead | None = None,
+        mask: Mask | None = None,
+    ) -> Pixels:
+        if self.state is State.LASER:
+            progress = self.progress(now)
+            if progress < 1 and (face is not None or not self.needs_face):
+                return self.effect.render(live, face, progress, mask)
+            self.bypass()
+            return live
         if self.state is State.DISSOLVING:
             elapsed = now - self.started
             if elapsed < self.config.duration_seconds:

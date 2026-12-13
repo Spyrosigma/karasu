@@ -47,6 +47,7 @@ class Effect:
     smoke_count: int = 15
     ember_count: int = 360
     return_seconds: float = 0.86
+    laser_seconds: float = 3.6
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,7 @@ def load(path: Path | None) -> Settings:
             b.motion_threshold,
             e.duration_seconds,
             e.return_seconds,
+            e.laser_seconds,
         )
         <= 0
         or b.countdown < 0

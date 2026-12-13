@@ -9,7 +9,29 @@ import pytest
 from karasu.app import Application
 from karasu.config import ROOT, Background, Settings
 from karasu.effects.state_machine import State
+from karasu.types import Frame
+from karasu.vision.face import FaceTracker
 from scripts.demo import FPS, HEIGHT, WIDTH, loft, presenter
+
+
+@pytest.mark.skipif(
+    not (ROOT / "models" / "face_landmarker.task").is_file(),
+    reason="Download the face model to run the integration test",
+)
+def test_face_tracking_caches_frames_and_expires_on_empty_scene():
+    room = loft()
+    live, _ = presenter(room)
+    tracker = FaceTracker(ROOT / "models")
+    try:
+        frame = Frame(0, 1, live, (WIDTH, HEIGHT))
+        face = tracker.track(frame)
+        assert face is not None
+        assert 570 < face.x < 710 and 230 < face.y < 317
+        assert tracker.track(frame) is face
+        assert tracker.track(Frame(1, 1.04, room, (WIDTH, HEIGHT))) is not None
+        assert tracker.track(Frame(2, 1.3, room, (WIDTH, HEIGHT))) is None
+    finally:
+        tracker.close()
 
 
 @pytest.mark.skipif(
@@ -67,5 +89,4 @@ def test_threaded_video_capture_calibration_and_disappearance(tmp_path: Path):
         else:
             pytest.fail("Capture, calibration or dissolve failed to reach HIDDEN")
     finally:
-        app.sink.close()
-        assert app.pipeline.close()
+        assert app.close()

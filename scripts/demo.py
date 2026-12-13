@@ -11,8 +11,10 @@ from karasu.config import Effect
 from karasu.effects.state_machine import EffectState
 from karasu.effects.swarm import polygon
 from karasu.types import Frame, Segmentation
+from karasu.vision.face import Forehead
 
 WIDTH, HEIGHT, FPS = 1280, 720, 30
+PRESENTER_FACE = Forehead(642, 283, 92, 0.0)
 
 
 def loft():
@@ -96,7 +98,7 @@ def loft():
     return room
 
 
-def presenter(plate):
+def presenter(plate, *, sign=True):
     layer = np.zeros((*plate.shape[:2], 4), np.uint8)
     polygon(
         layer,
@@ -154,6 +156,14 @@ def presenter(plate):
         cv2.line(layer, (x - 12, 306), (x + 11, 303), (57, 48, 54, 255), 3, cv2.LINE_AA)
     cv2.line(layer, (643, 330), (637, 351), (108, 122, 176, 255), 3, cv2.LINE_AA)
     cv2.ellipse(layer, (643, 375), (17, 7), 0, 12, 165, (85, 94, 149, 255), 2, cv2.LINE_AA)
+    if sign:
+        draw_sign(layer)
+    mask = cv2.GaussianBlur(layer[..., 3].astype(np.float32) / 255, (5, 5), 0.8)
+    live = cv2.blendLinear(layer[..., :3], plate, mask, 1 - mask)
+    return live, mask
+
+
+def draw_sign(layer):
     for points in [
         [(501, 643), (531, 640), (606, 534), (584, 504), (563, 512), (505, 572)],
         [(789, 643), (752, 641), (682, 535), (701, 507), (730, 512), (783, 572)],
@@ -177,17 +187,17 @@ def presenter(plate):
             ]
         ]
         polygon(layer, points, (125, 147, 196, 255))
-    mask = cv2.GaussianBlur(layer[..., 3].astype(np.float32) / 255, (5, 5), 0.8)
-    live = cv2.blendLinear(layer[..., :3], plate, mask, 1 - mask)
-    return live, mask
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path("demo/karasu.mp4"))
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--laser", action="store_true", help="Render the Third Eye animation")
     args = parser.parse_args()
+    if args.output is None:
+        args.output = Path("demo/third-eye.mp4" if args.laser else "demo/karasu.mp4")
     plate = loft()
-    live, mask = presenter(plate)
+    live, mask = presenter(plate, sign=not args.laser)
     sample = Segmentation(Frame(1, 1.7, live, (WIDTH, HEIGHT)), mask)
     graph = EffectState(Effect(), seed=24)
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -218,13 +228,18 @@ def main():
         str(args.output),
     ]
     with subprocess.Popen(command, stdin=subprocess.PIPE) as writer:
-        for index in range(8 * FPS):
+        for index in range((5 if args.laser else 8) * FPS):
             t = index / FPS
-            if index == 51:
-                assert graph.trigger(t, sample.frame, sample, plate, 0.2) == ""
-            if index == 188:
+            if args.laser:
+                if index == 18:
+                    graph.start_laser(t, PRESENTER_FACE, WIDTH)
+            elif index == 51:
+                error = graph.trigger(t, sample.frame, sample, plate, 0.2)
+                if error:
+                    raise RuntimeError(error)
+            elif index == 188:
                 graph.restore(t)
-            result = graph.render(t, live)
+            result = graph.render(t, live, PRESENTER_FACE, mask)
             writer.stdin.write(result.tobytes())
         writer.stdin.close()
         if writer.wait():

@@ -8,9 +8,11 @@ import numpy as np
 
 from karasu.config import Effect
 from karasu.effects.compositor import Compositor, ReturnSweep
+from karasu.effects.third_eye import ThirdEye
 from karasu.types import Frame, Segmentation
+from karasu.vision.face import FaceTracker
 from karasu.vision.segmentation import MediaPipeVision
-from scripts.demo import FPS, HEIGHT, WIDTH, loft, presenter
+from scripts.demo import FPS, HEIGHT, PRESENTER_FACE, WIDTH, loft, presenter
 
 
 def report(label, times):
@@ -30,7 +32,7 @@ def main():
     live, mask = presenter(plate)
     config = Effect()
     sample = Segmentation(Frame(1, 1, live, (WIDTH, HEIGHT)), mask)
-    render, setup, returning = [], [], []
+    render, setup, returning, laser = [], [], [], []
     for i in range(args.cycles):
         start = perf_counter()
         effect = Compositor(config, plate, sample, i)
@@ -48,12 +50,18 @@ def main():
             returning.append(perf_counter() - start)
         if sweep.render(config.return_seconds, live) is not live:
             raise RuntimeError("Return did not reach live video")
-    print(
-        f"{WIDTH}x{HEIGHT}, {args.cycles} effects, {len(render) + len(returning)} rendered frames"
-    )
+        eye = ThirdEye(i, PRESENTER_FACE, WIDTH)
+        frames = round(FPS * config.laser_seconds)
+        for n in range(frames):
+            start = perf_counter()
+            eye.render(live, PRESENTER_FACE, n / frames, mask)
+            laser.append(perf_counter() - start)
+    total = len(render) + len(returning) + len(laser)
+    print(f"{WIDTH}x{HEIGHT}, {args.cycles} cycles, {total} rendered frames")
     report("Effect initialization", setup)
     report("Disappear render", render)
     report("Return render", returning)
+    report("Third Eye render", laser)
     if args.vision:
         vision = MediaPipeVision(args.models)
         hands, segmentation = [], []
@@ -70,6 +78,17 @@ def main():
             vision.close()
         report("Hand detection", hands)
         report("Person segmentation", segmentation)
+        face = FaceTracker(args.models)
+        tracking = []
+        try:
+            for i in range(120):
+                frame = Frame(i, i / FPS, live, (WIDTH, HEIGHT))
+                start = perf_counter()
+                face.track(frame)
+                tracking.append(perf_counter() - start)
+        finally:
+            face.close()
+        report("Face tracking", tracking)
 
 
 if __name__ == "__main__":

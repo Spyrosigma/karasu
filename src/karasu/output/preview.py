@@ -66,7 +66,7 @@ def masthead(draw, state):
     label(draw, (224, 35), "Virtual camera", 15, MUTED)
     color = MINT if state is State.LIVE else ACCENT
     draw.ellipse((844, 30, 852, 38), fill=color)
-    label(draw, (861, 35), state.capitalize(), 15, color, True)
+    label(draw, (861, 35), state.title(), 15, color, True)
     draw.line((961, 24, 961, 45), LINE)
     draw.line((24, 68, 1096, 68), LINE)
 
@@ -109,7 +109,7 @@ class Preview:
             [
                 ("Input", source),
                 ("Output", output),
-                ("Empty room", "Ready" if plate else "Capture required"),
+                ("Empty room", "Ready" if plate else "Needed for crows"),
             ]
         ):
             y = 101 + 32 * i
@@ -126,7 +126,7 @@ class Preview:
         draw.line((left, 191, right, 191), LINE)
         if state in (State.DISSOLVING, State.HIDDEN):
             primary = "restore"
-        elif state is State.RETURNING:
+        elif state in (State.RETURNING, State.LASER):
             primary = "bypass"
         else:
             primary = "trigger" if plate else "calibrate"
@@ -136,31 +136,32 @@ class Preview:
             [
                 ("Capture empty room", "B", "calibrate"),
                 ("Disappear", "Space", "trigger"),
+                ("Third Eye laser", "L", "laser"),
                 ("Return to live", "R", "restore"),
                 ("Emergency bypass", "Esc", "bypass"),
-                ("Hand gesture", "G", "gesture"),
+                ("Hand gestures", "G", "gesture"),
                 ("Debug overlay", "D", "debug"),
                 ("Reconnect devices", "C", "reopen"),
                 ("Quit", "Q", "quit"),
             ]
         ):
-            top = 210 + i * 48 + (19 if i >= 4 else 0)
-            rect = (left, top, right, top + 40)
+            top = 204 + i * 43 + (18 if i >= 5 else 0)
+            rect = (left, top, right, top + 36)
             active = action == primary
             color = DARK if active else INK
             fill = ACCENT if active else PANEL
             if action == self.hover:
                 fill = (123, 135, 255) if active else HOVER
             draw.rounded_rectangle(rect, 8, fill)
-            label(draw, (left + 14, top + 21), title, 15, color, active)
+            label(draw, (left + 14, top + 19), title, 15, color, active)
             key_width = max(22, round(font(12, True).getlength(key)) + 14)
             key_x = right - 11 - key_width
             draw.rounded_rectangle(
-                (key_x, top + 9, right - 11, top + 31), 5, (127, 141, 255) if active else LINE
+                (key_x, top + 7, right - 11, top + 29), 5, (127, 141, 255) if active else LINE
             )
             label(
                 draw,
-                (key_x + key_width // 2, top + 20),
+                (key_x + key_width // 2, top + 18),
                 key,
                 12,
                 DARK if active else INK,
@@ -170,12 +171,12 @@ class Preview:
             if action in ("gesture", "debug"):
                 enabled = gesture if action == "gesture" else debug
                 draw.rounded_rectangle(
-                    (left + 165, top + 12, left + 194, top + 28), 8, MINT if enabled else MUTED
+                    (left + 165, top + 10, left + 194, top + 26), 8, MINT if enabled else MUTED
                 )
                 x = left + (186 if enabled else 173)
-                draw.ellipse((x - 5, top + 15, x + 5, top + 25), DARK)
+                draw.ellipse((x - 5, top + 13, x + 5, top + 23), DARK)
             self.buttons.append((*rect, action))
-        draw.line((left, 407, right, 407), LINE)
+        draw.line((left, 424, right, 424), LINE)
 
     def show(
         self,
@@ -219,7 +220,7 @@ class Preview:
         label(draw, (x, bottom + 36), status, 16, width=w - 65)
         if debug and state in (State.LIVE, State.ARMING):
             scores = (
-                f"Tips  {pose.tips:.2f}       Palms  {pose.palms:.2f}       "
+                f"V sign  {'yes' if pose.victory else 'no'}       Tips  {pose.tips:.2f}       Palms  {pose.palms:.2f}       "
                 f"Index  {pose.index[0]:.0f}/{pose.index[1]:.0f}       "
                 f"Curled  {pose.curled[0]}/{pose.curled[1]}       Hold  {hold:.0%}"
             )
@@ -228,7 +229,9 @@ class Preview:
             label(
                 draw,
                 (x, bottom + 65),
-                "Video only. Your microphone and call stay active.",
+                "V sign for Third Eye. Two-hand sign for crows. Your microphone stays active."
+                if gesture
+                else "Video only. Your microphone and call stay active.",
                 14,
                 MUTED,
             )

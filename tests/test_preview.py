@@ -14,7 +14,7 @@ def test_progress_and_controls_are_local_only(scene, monkeypatch):
     preview = Preview(256, 144, True)
     _, subject, _, _ = scene
     original = subject.copy()
-    for state in (State.ARMING, State.DISSOLVING, State.HIDDEN, State.RETURNING):
+    for state in State:
         preview.show(
             subject,
             state,
@@ -34,7 +34,8 @@ def test_progress_and_controls_are_local_only(scene, monkeypatch):
         )
         assert np.array_equal(views[preview.output_title], original)
         assert views[preview.title].shape == (preview.height, preview.width, 3)
-        assert len(preview.buttons) == 8
+        assert len(preview.buttons) == 9
+        assert any(button[-1] == "laser" for button in preview.buttons)
         for x0, y0, x1, y1, action in preview.buttons:
             assert x1 < preview.width and y1 < preview.height
             preview.mouse(cv2.EVENT_LBUTTONUP, (x0 + x1) // 2, (y0 + y1) // 2, 0, None)

@@ -1,6 +1,7 @@
 KEY_ACTIONS = {
     ord("b"): "calibrate",
     ord(" "): "trigger",
+    ord("l"): "laser",
     ord("r"): "restore",
     27: "bypass",
     ord("g"): "gesture",

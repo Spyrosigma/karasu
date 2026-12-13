@@ -27,6 +27,7 @@ motion_threshold = 13
 [effect]
 duration_seconds = 2.4
 return_seconds = 0.86
+laser_seconds = 3.6
 crow_count = 35
 feather_count = 120
 smoke_count = 15
